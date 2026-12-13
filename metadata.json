@@ -1,0 +1,6 @@
+{
+  "name": "LIFEBridge AI",
+  "description": "Turning Real-World Crises into Action: multimodal emergency triage, step-by-step safety action plans, verified Indian helpline routing, and bilingual incident reporting.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
