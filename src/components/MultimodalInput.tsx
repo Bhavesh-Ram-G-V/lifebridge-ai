@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   FileAudio,
@@ -66,6 +66,11 @@ function formatDuration(seconds: number): string {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
+/**
+ * Multimodal emergency intake panel supporting bilingual text, drag/drop
+ * image compression, audio upload, live MediaRecorder voice capture, and
+ * 1-click scenario presets.
+ */
 export function MultimodalInput({
   language,
   text,
@@ -83,6 +88,8 @@ export function MultimodalInput({
 }: MultimodalInputProps) {
   const isHindi = language === 'hi';
   const textareaId = useId();
+  const imageInputId = useId();
+  const audioInputId = useId();
   const imageInputRef = useRef<HTMLInputElement | null>(null);
   const audioInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -93,10 +100,16 @@ export function MultimodalInput({
   // Voice Recorder state & refs
   const [isRecording, setIsRecording] = useState(false);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
+  const recordingSecondsRef = useRef(0);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const timerRef = useRef<number | null>(null);
+  const audioPreviewUrlRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    audioPreviewUrlRef.current = audio?.previewUrl ?? null;
+  }, [audio]);
 
   const stopMediaTracks = useCallback(() => {
     if (timerRef.current !== null) {
@@ -113,70 +126,81 @@ export function MultimodalInput({
   useEffect(() => {
     return () => {
       stopMediaTracks();
+      if (audioPreviewUrlRef.current?.startsWith('blob:')) {
+        URL.revokeObjectURL(audioPreviewUrlRef.current);
+      }
     };
   }, [stopMediaTracks]);
 
-  const handleTextInput = (rawValue: string) => {
-    setLocalError(null);
-    // Keep cursor friendly while capping at MAX_TEXT_LENGTH
-    if (rawValue.length > MAX_TEXT_LENGTH) {
-      onTextChange(rawValue.slice(0, MAX_TEXT_LENGTH));
-      return;
-    }
-    onTextChange(rawValue);
-  };
-
-  const handleImageFile = async (file: File) => {
-    setLocalError(null);
-    setIsProcessingMedia(true);
-    try {
-      const validation = await validateUploadedFile(file, 'image');
-      if (!validation.valid) {
-        setLocalError(validation.error ?? 'Invalid image file.');
+  const handleTextInput = useCallback(
+    (rawValue: string) => {
+      setLocalError(null);
+      if (rawValue.length > MAX_TEXT_LENGTH) {
+        onTextChange(rawValue.slice(0, MAX_TEXT_LENGTH));
         return;
       }
-      const compressed = await compressImageToJpeg(file);
-      onImageChange(compressed);
-    } catch (err) {
-      setLocalError(
-        err instanceof Error ? err.message : 'Unable to process image attachment.'
-      );
-    } finally {
-      setIsProcessingMedia(false);
-    }
-  };
+      onTextChange(rawValue);
+    },
+    [onTextChange]
+  );
 
-  const handleAudioFile = async (file: File) => {
-    setLocalError(null);
-    setIsProcessingMedia(true);
-    try {
-      const validation = await validateUploadedFile(file, 'audio');
-      if (!validation.valid) {
-        setLocalError(validation.error ?? 'Invalid audio file.');
-        return;
+  const handleImageFile = useCallback(
+    async (file: File) => {
+      setLocalError(null);
+      setIsProcessingMedia(true);
+      try {
+        const validation = await validateUploadedFile(file, 'image');
+        if (!validation.valid) {
+          setLocalError(validation.error ?? 'Invalid image file.');
+          return;
+        }
+        const compressed = await compressImageToJpeg(file);
+        onImageChange(compressed);
+      } catch (err) {
+        setLocalError(
+          err instanceof Error ? err.message : 'Unable to process image attachment.'
+        );
+      } finally {
+        setIsProcessingMedia(false);
       }
-      const base64Data = await fileToBase64(file);
-      const previewUrl = URL.createObjectURL(file);
-      if (audio?.previewUrl.startsWith('blob:')) {
-        URL.revokeObjectURL(audio.previewUrl);
-      }
-      onAudioChange({
-        fileName: file.name,
-        mimeType: validation.normalizedMime,
-        sizeBytes: file.size,
-        base64Data,
-        previewUrl,
-      });
-    } catch (err) {
-      setLocalError(
-        err instanceof Error ? err.message : 'Unable to process audio attachment.'
-      );
-    } finally {
-      setIsProcessingMedia(false);
-    }
-  };
+    },
+    [onImageChange]
+  );
 
-  const startRecording = async () => {
+  const handleAudioFile = useCallback(
+    async (file: File) => {
+      setLocalError(null);
+      setIsProcessingMedia(true);
+      try {
+        const validation = await validateUploadedFile(file, 'audio');
+        if (!validation.valid) {
+          setLocalError(validation.error ?? 'Invalid audio file.');
+          return;
+        }
+        const base64Data = await fileToBase64(file);
+        const previewUrl = URL.createObjectURL(file);
+        if (audioPreviewUrlRef.current?.startsWith('blob:')) {
+          URL.revokeObjectURL(audioPreviewUrlRef.current);
+        }
+        onAudioChange({
+          fileName: file.name,
+          mimeType: validation.normalizedMime,
+          sizeBytes: file.size,
+          base64Data,
+          previewUrl,
+        });
+      } catch (err) {
+        setLocalError(
+          err instanceof Error ? err.message : 'Unable to process audio attachment.'
+        );
+      } finally {
+        setIsProcessingMedia(false);
+      }
+    },
+    [onAudioChange]
+  );
+
+  const startRecording = useCallback(async () => {
     setLocalError(null);
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       setLocalError(
@@ -191,6 +215,7 @@ export function MultimodalInput({
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       streamRef.current = stream;
       chunksRef.current = [];
+      recordingSecondsRef.current = 0;
 
       const preferredMime = pickSupportedAudioRecorderMime();
       const recorder = new MediaRecorder(stream, { mimeType: preferredMime });
@@ -203,7 +228,7 @@ export function MultimodalInput({
       };
 
       recorder.onstop = async () => {
-        const elapsed = recordingSeconds;
+        const elapsed = recordingSecondsRef.current;
         const rawBlob = new Blob(chunksRef.current, {
           type: recorder.mimeType || preferredMime,
         });
@@ -226,8 +251,8 @@ export function MultimodalInput({
 
         const base64Data = await fileToBase64(recordedFile);
         const previewUrl = URL.createObjectURL(rawBlob);
-        if (audio?.previewUrl.startsWith('blob:')) {
-          URL.revokeObjectURL(audio.previewUrl);
+        if (audioPreviewUrlRef.current?.startsWith('blob:')) {
+          URL.revokeObjectURL(audioPreviewUrlRef.current);
         }
         onAudioChange({
           fileName: recordedFile.name,
@@ -243,7 +268,8 @@ export function MultimodalInput({
       setRecordingSeconds(0);
       setIsRecording(true);
       timerRef.current = window.setInterval(() => {
-        setRecordingSeconds((prev) => prev + 1);
+        recordingSecondsRef.current += 1;
+        setRecordingSeconds(recordingSecondsRef.current);
       }, 1000);
     } catch {
       stopMediaTracks();
@@ -254,35 +280,38 @@ export function MultimodalInput({
           : 'Microphone access denied. Allow microphone permissions or upload an audio clip.'
       );
     }
-  };
+  }, [isHindi, onAudioChange, stopMediaTracks]);
 
-  const stopRecording = () => {
+  const stopRecording = useCallback(() => {
     if (recorderRef.current && recorderRef.current.state !== 'inactive') {
       recorderRef.current.stop();
     } else {
       stopMediaTracks();
       setIsRecording(false);
     }
-  };
+  }, [stopMediaTracks]);
 
-  const handleClearAudio = () => {
-    if (audio?.previewUrl.startsWith('blob:')) {
-      URL.revokeObjectURL(audio.previewUrl);
+  const handleClearAudio = useCallback(() => {
+    if (audioPreviewUrlRef.current?.startsWith('blob:')) {
+      URL.revokeObjectURL(audioPreviewUrlRef.current);
     }
     onAudioChange(null);
     if (audioInputRef.current) {
       audioInputRef.current.value = '';
     }
-  };
+  }, [onAudioChange]);
 
-  const handleClearImage = () => {
+  const handleClearImage = useCallback(() => {
     onImageChange(null);
     if (imageInputRef.current) {
       imageInputRef.current.value = '';
     }
-  };
+  }, [onImageChange]);
 
-  const sanitizedPreviewCount = sanitizeEmergencyText(text).text.length;
+  const sanitizedPreviewCount = useMemo(
+    () => sanitizeEmergencyText(text).text.length,
+    [text]
+  );
   const hasAnyInput = sanitizedPreviewCount > 0 || Boolean(image) || Boolean(audio);
   const displayedError = localError || errorMessage;
 
@@ -383,20 +412,20 @@ export function MultimodalInput({
       {/* Image Upload / Dropzone */}
       <div className="mt-4 border-t border-slate-100 pt-4">
         <div className="flex items-center justify-between">
-          <span className="text-xs font-semibold text-slate-700">
+          <label htmlFor={imageInputId} className="text-xs font-semibold text-slate-700">
             {isHindi ? 'फोटो या स्क्रीनशॉट (वैकल्पिक)' : 'Scene Photo or Screenshot (Optional)'}
-          </span>
+          </label>
           <span className="text-[11px] text-slate-500">
             JPEG, PNG, WebP · Max 10 MB
           </span>
         </div>
 
         <input
+          id={imageInputId}
           ref={imageInputRef}
           type="file"
           accept="image/jpeg,image/png,image/webp"
           className="sr-only"
-          aria-label={isHindi ? 'फोटो चुनें' : 'Upload scene photo or screenshot'}
           onChange={(e) => {
             const file = e.target.files?.[0];
             if (file) void handleImageFile(file);
@@ -467,20 +496,20 @@ export function MultimodalInput({
       {/* Audio Upload + Live Voice Recorder */}
       <div className="mt-4 border-t border-slate-100 pt-4">
         <div className="flex items-center justify-between">
-          <span className="text-xs font-semibold text-slate-700">
+          <label htmlFor={audioInputId} className="text-xs font-semibold text-slate-700">
             {isHindi ? 'वॉइस रिकॉर्डिंग या ऑडियो (वैकल्पिक)' : 'Voice Note or Audio Clip (Optional)'}
-          </span>
+          </label>
           <span className="text-[11px] text-slate-500">
             MP3, WAV, WebM, OGG, M4A
           </span>
         </div>
 
         <input
+          id={audioInputId}
           ref={audioInputRef}
           type="file"
           accept="audio/mp3,audio/mpeg,audio/wav,audio/webm,audio/ogg,audio/mp4,audio/m4a"
           className="sr-only"
-          aria-label={isHindi ? 'ऑडियो अपलोड करें' : 'Upload audio recording'}
           onChange={(e) => {
             const file = e.target.files?.[0];
             if (file) void handleAudioFile(file);
@@ -539,6 +568,9 @@ export function MultimodalInput({
                 </span>
                 <span className="font-mono text-[11px] text-slate-500 tabular-nums shrink-0">
                   {Math.max(1, Math.round(audio.sizeBytes / 1024))} KB
+                  {typeof audio.durationSec === 'number' && audio.durationSec > 0
+                    ? ` · ${formatDuration(audio.durationSec)}`
+                    : ''}
                 </span>
               </div>
               <button
@@ -563,6 +595,7 @@ export function MultimodalInput({
       {displayedError && (
         <div
           role="alert"
+          aria-live="polite"
           className="mt-4 flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-900"
         >
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" aria-hidden="true" />

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Check, Copy, FileText, Share2 } from 'lucide-react';
 import { buildWhatsAppShareUrl } from '../security/inputValidator';
 import { getLocalizedReportText } from '../services/geminiService';
@@ -6,6 +6,7 @@ import type {
   EmergencyAnalysisPayload,
   OutputLanguage,
 } from '../types/emergency';
+import { formatIncidentDateTime } from '../utils/triageFormatters';
 
 interface ShareableReportProps {
   analysis: EmergencyAnalysisPayload;
@@ -13,6 +14,10 @@ interface ShareableReportProps {
   createdAt: string;
 }
 
+/**
+ * Displays a plain-text bilingual dispatch summary with clipboard copy and
+ * sanitized WhatsApp sharing support.
+ */
 export function ShareableReport({
   analysis,
   language,
@@ -21,12 +26,20 @@ export function ShareableReport({
   const isHindi = language === 'hi';
   const [copied, setCopied] = useState(false);
 
-  const reportText = getLocalizedReportText(analysis, language);
-  const whatsappUrl = buildWhatsAppShareUrl(reportText);
-  const timestamp = new Date(createdAt).toLocaleString([], {
-    dateStyle: 'medium',
-    timeStyle: 'short',
-  });
+  const reportText = useMemo(
+    () => getLocalizedReportText(analysis, language),
+    [analysis, language]
+  );
+
+  const whatsappUrl = useMemo(
+    () => buildWhatsAppShareUrl(reportText),
+    [reportText]
+  );
+
+  const timestamp = useMemo(
+    () => formatIncidentDateTime(createdAt),
+    [createdAt]
+  );
 
   useEffect(() => {
     if (!copied) return;
@@ -34,12 +47,11 @@ export function ShareableReport({
     return () => window.clearTimeout(timer);
   }, [copied]);
 
-  const handleCopy = async () => {
+  const handleCopy = useCallback(async () => {
     try {
       await navigator.clipboard.writeText(reportText);
       setCopied(true);
     } catch {
-      // Fallback copy via temporary textarea without inline HTML
       const el = document.createElement('textarea');
       el.value = reportText;
       el.setAttribute('readonly', '');
@@ -51,7 +63,7 @@ export function ShareableReport({
       document.body.removeChild(el);
       setCopied(true);
     }
-  };
+  }, [reportText]);
 
   return (
     <section
@@ -113,8 +125,16 @@ export function ShareableReport({
           <span>{isHindi ? 'WhatsApp पर साझा करें' : 'Share via WhatsApp'}</span>
         </a>
 
-        <span aria-live="polite" className="sr-only">
-          {copied ? 'Incident report copied to clipboard.' : ''}
+        <span
+          role="status"
+          aria-live="polite"
+          className={`text-xs font-medium text-emerald-700 ${copied ? 'inline' : 'sr-only'}`}
+        >
+          {copied
+            ? isHindi
+              ? 'क्लिपबोर्ड पर कॉपी हो गया'
+              : 'Copied to clipboard'
+            : ''}
         </span>
       </div>
     </section>

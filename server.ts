@@ -5,6 +5,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { analyzeCrisisWithGemini } from './server/geminiTriage.ts';
 import type { OutputLanguage, TriageRequestInput } from './src/types/emergency.ts';
+import { isTriageError } from './src/utils/triageErrors.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -64,13 +65,19 @@ async function startServer() {
     } catch (err) {
       const message =
         err instanceof Error ? err.message : 'Unexpected server error during emergency triage.';
+      const code = isTriageError(err) ? err.code : 'GEMINI_UPSTREAM_ERROR';
       const status =
-        message.includes('API key') || message.includes('PERMISSION_DENIED') || message.includes('403')
+        code === 'MISSING_API_KEY' ||
+        message.includes('API key') ||
+        message.includes('PERMISSION_DENIED') ||
+        message.includes('403')
           ? 403
-          : message.includes('404') || message.toLowerCase().includes('not found')
+          : code === 'MODEL_NOT_FOUND' ||
+              message.includes('404') ||
+              message.toLowerCase().includes('not found')
             ? 404
             : 400;
-      res.status(status).json({ error: message });
+      res.status(status).json({ code, error: message });
     }
   });
 
@@ -95,11 +102,13 @@ async function startServer() {
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`LIFEBridge AI server running on http://0.0.0.0:${PORT}`);
+    process.stdout.write(`LIFEBridge AI server listening on http://0.0.0.0:${PORT}\n`);
   });
 }
 
 startServer().catch((err) => {
-  console.error('Failed to start server:', err);
+  process.stderr.write(
+    `Failed to start server: ${err instanceof Error ? err.message : String(err)}\n`
+  );
   process.exit(1);
 });

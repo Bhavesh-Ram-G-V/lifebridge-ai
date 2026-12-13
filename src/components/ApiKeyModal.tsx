@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { CheckCircle2, Eye, EyeOff, KeyRound, Lock, X } from 'lucide-react';
 import type { OutputLanguage } from '../types/emergency';
 
@@ -11,6 +11,9 @@ interface ApiKeyModalProps {
   onClose: () => void;
 }
 
+/**
+ * Session-only Gemini API key dialog; credentials stay exclusively in React memory.
+ */
 export function ApiKeyModal({
   isOpen,
   language,
@@ -21,10 +24,18 @@ export function ApiKeyModal({
 }: ApiKeyModalProps) {
   const [draftKey, setDraftKey] = useState(sessionApiKey);
   const [showKey, setShowKey] = useState(false);
+  const inputRef = useRef<HTMLInputElement | null>(null);
   const isHindi = language === 'hi';
 
   useEffect(() => {
     setDraftKey(sessionApiKey);
+    if (isOpen) {
+      const frameId = window.requestAnimationFrame(() => {
+        inputRef.current?.focus();
+      });
+      return () => window.cancelAnimationFrame(frameId);
+    }
+    return undefined;
   }, [sessionApiKey, isOpen]);
 
   useEffect(() => {
@@ -38,18 +49,21 @@ export function ApiKeyModal({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, onClose]);
 
-  if (!isOpen) return null;
+  const handleSubmit = useCallback(
+    (event: React.FormEvent) => {
+      event.preventDefault();
+      onSaveSessionKey(draftKey.trim());
+      onClose();
+    },
+    [draftKey, onClose, onSaveSessionKey]
+  );
 
-  const handleSubmit = (event: React.FormEvent) => {
-    event.preventDefault();
-    onSaveSessionKey(draftKey.trim());
-    onClose();
-  };
-
-  const handleClear = () => {
+  const handleClear = useCallback(() => {
     setDraftKey('');
     onSaveSessionKey('');
-  };
+  }, [onSaveSessionKey]);
+
+  if (!isOpen) return null;
 
   return (
     <div
@@ -125,6 +139,7 @@ export function ApiKeyModal({
             </label>
             <div className="relative mt-1.5">
               <input
+                ref={inputRef}
                 id="gemini-session-key-input"
                 type={showKey ? 'text' : 'password'}
                 value={draftKey}
@@ -187,3 +202,5 @@ export function ApiKeyModal({
     </div>
   );
 }
+
+export default ApiKeyModal;

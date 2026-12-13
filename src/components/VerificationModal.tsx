@@ -1,6 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Check,
   CheckCircle2,
+  Copy,
   Play,
   ShieldCheck,
   X,
@@ -15,19 +17,35 @@ interface VerificationModalProps {
   onClose: () => void;
 }
 
+/**
+ * In-app deterministic security, accessibility, caching, and non-fabrication
+ * verification suite runner modal.
+ */
 export function VerificationModal({
   isOpen,
   language,
   onClose,
 }: VerificationModalProps) {
   const [results, setResults] = useState<SelfTestCheckResult[]>([]);
+  const [copiedSummary, setCopiedSummary] = useState(false);
+  const rerunButtonRef = useRef<HTMLButtonElement | null>(null);
   const isHindi = language === 'hi';
+
+  const runChecks = useCallback(() => {
+    setResults(runVerificationSuite());
+    setCopiedSummary(false);
+  }, []);
 
   useEffect(() => {
     if (isOpen) {
-      setResults(runVerificationSuite());
+      runChecks();
+      const frameId = window.requestAnimationFrame(() => {
+        rerunButtonRef.current?.focus();
+      });
+      return () => window.cancelAnimationFrame(frameId);
     }
-  }, [isOpen]);
+    return undefined;
+  }, [isOpen, runChecks]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -40,12 +58,48 @@ export function VerificationModal({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, onClose]);
 
-  if (!isOpen) return null;
+  useEffect(() => {
+    if (!copiedSummary) return;
+    const timer = window.setTimeout(() => setCopiedSummary(false), 2500);
+    return () => window.clearTimeout(timer);
+  }, [copiedSummary]);
 
-  const passedCount = results.filter((r) => r.passed).length;
-  const totalMs = results
-    .reduce((acc, r) => acc + r.durationMs, 0)
-    .toFixed(2);
+  const { passedCount, totalMs, summaryText } = useMemo(() => {
+    const passed = results.filter((r) => r.passed).length;
+    const total = results.reduce((acc, r) => acc + r.durationMs, 0).toFixed(2);
+    const lines = [
+      `LIFEBridge AI Verification Suite: ${passed}/${results.length} passed (${total} ms)`,
+      ...results.map(
+        (r, i) =>
+          `${String(i + 1).padStart(2, '0')}. [${r.passed ? 'PASS' : 'FAIL'}] ${r.name} (${r.durationMs.toFixed(2)}ms) - ${r.detail}`
+      ),
+    ];
+    return {
+      passedCount: passed,
+      totalMs: total,
+      summaryText: lines.join('\n'),
+    };
+  }, [results]);
+
+  const handleCopySummary = useCallback(async () => {
+    try {
+      await navigator.clipboard.writeText(summaryText);
+      setCopiedSummary(true);
+    } catch {
+      const el = document.createElement('textarea');
+      el.value = summaryText;
+      el.setAttribute('readonly', '');
+      el.style.position = 'absolute';
+      el.style.left = '-9999px';
+      document.body.appendChild(el);
+      el.select();
+      document.execCommand('copy');
+      document.body.removeChild(el);
+      setCopiedSummary(true);
+    }
+  }, [summaryText]);
+
+  if (!isOpen) return null;
 
   return (
     <div
@@ -67,7 +121,7 @@ export function VerificationModal({
                   ? 'सुरक्षा एवं गैर-मनगढ़ंत सत्यापन सूट'
                   : 'Security & Non-Fabrication Verification Suite'}
               </h2>
-              <p className="text-xs text-slate-500 tabular-nums">
+              <p className="text-xs text-slate-500 tabular-nums" aria-live="polite">
                 {passedCount}/{results.length}{' '}
                 {isHindi ? 'जांच उत्तीर्ण' : 'checks passed'} · {totalMs} ms
               </p>
@@ -102,7 +156,7 @@ export function VerificationModal({
                     )}
                     <div>
                       <p className="text-sm font-medium text-slate-900">
-                        <span className="font-mono text-xs text-slate-400 mr-1.5 tabular-nums">
+                        <span className="mr-1.5 font-mono text-xs text-slate-400 tabular-nums">
                           {String(idx + 1).padStart(2, '0')}.
                         </span>
                         {check.name}
@@ -132,16 +186,34 @@ export function VerificationModal({
           </ul>
         </div>
 
-        <div className="flex items-center justify-between border-t border-slate-200 px-5 py-3.5">
-          <span className="text-xs text-slate-500">
-            {isHindi
-              ? 'सभी परीक्षण स्थानीय ब्राउज़र में बिना नेटवर्क कॉल के चलते हैं।'
-              : 'All 8 deterministic checks run locally in-browser.'}
-          </span>
-          <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-5 py-3.5">
+          <div className="flex items-center gap-2 text-xs text-slate-500">
+            <span>
+              {isHindi
+                ? `सभी ${results.length} परीक्षण स्थानीय ब्राउज़र में बिना नेटवर्क कॉल के चलते हैं।`
+                : `All ${results.length} deterministic checks run locally in-browser.`}
+            </span>
+            <span role="status" aria-live="polite" className="font-medium text-emerald-700">
+              {copiedSummary ? (isHindi ? 'सारांश कॉपी हुआ' : 'Summary copied') : ''}
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => setResults(runVerificationSuite())}
+              onClick={() => void handleCopySummary()}
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-800 hover:bg-slate-50 whitespace-nowrap"
+            >
+              {copiedSummary ? (
+                <Check className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
+              ) : (
+                <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+              <span>{isHindi ? 'सारांश कॉपी करें' : 'Copy Summary'}</span>
+            </button>
+            <button
+              ref={rerunButtonRef}
+              type="button"
+              onClick={runChecks}
               className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-800 hover:bg-slate-50 whitespace-nowrap"
             >
               <Play className="h-3.5 w-3.5" aria-hidden="true" />
@@ -160,3 +232,5 @@ export function VerificationModal({
     </div>
   );
 }
+
+export default VerificationModal;

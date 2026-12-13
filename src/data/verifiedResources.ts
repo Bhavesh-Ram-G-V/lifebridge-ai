@@ -130,14 +130,24 @@ const RESOURCE_MAP = new Map<string, VerifiedResource>(
   VERIFIED_RESOURCES.map((resource) => [resource.id, resource])
 );
 
+/**
+ * Type guard checking whether a helpline ID exists in India's verified directory.
+ */
 export function isVerifiedResourceId(id: string): id is VerifiedResource['id'] {
   return RESOURCE_MAP.has(id.trim());
 }
 
+/**
+ * Looks up a verified Indian national emergency resource by ID.
+ */
 export function getVerifiedResourceById(id: string): VerifiedResource | undefined {
   return RESOURCE_MAP.get(id.trim());
 }
 
+/**
+ * Filters candidate resource references strictly against the verified directory,
+ * dropping any unverified or fabricated IDs and defaulting to 112 if none remain.
+ */
 export function enforceVerifiedResources(
   candidates: RecommendedResourceRef[],
   fallbackReason?: string
@@ -173,6 +183,9 @@ export function enforceVerifiedResources(
   return verified;
 }
 
+/**
+ * Returns the localized display name for a verified emergency service.
+ */
 export function getResourceDisplayName(
   resource: VerifiedResource,
   lang: OutputLanguage

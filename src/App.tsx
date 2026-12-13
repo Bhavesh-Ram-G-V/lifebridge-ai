@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   History,
@@ -9,12 +9,10 @@ import {
 } from 'lucide-react';
 import { ActionChecklist } from './components/ActionChecklist';
 import { AnalysisDashboard } from './components/AnalysisDashboard';
-import { ApiKeyModal } from './components/ApiKeyModal';
 import { Header } from './components/Header';
 import { MultimodalInput } from './components/MultimodalInput';
 import { ResourcePanel } from './components/ResourcePanel';
 import { ShareableReport } from './components/ShareableReport';
-import { VerificationModal } from './components/VerificationModal';
 import { sanitizeEmergencyText } from './security/inputValidator';
 import {
   analyzeEmergency,
@@ -33,6 +31,14 @@ import type {
 } from './types/emergency';
 import { generateFloodSchoolPresetImage } from './utils/canvasPreset';
 
+const ApiKeyModal = lazy(() => import('./components/ApiKeyModal'));
+const VerificationModal = lazy(() => import('./components/VerificationModal'));
+
+/**
+ * Primary LIFEBridge AI application workspace connecting multimodal crisis intake,
+ * structured situational intelligence, interactive action checklists, and verified
+ * Indian helpline routing.
+ */
 export default function App() {
   const [language, setLanguage] = useState<OutputLanguage>('en');
   const [serverKeyConfigured, setServerKeyConfigured] = useState(false);
@@ -67,9 +73,14 @@ export default function App() {
     };
   }, []);
 
-  const readViteKeyConfigured = Boolean(
-    ((import.meta.env as Record<string, string | undefined>).VITE_GEMINI_API_KEY ?? '').trim()
+  const readViteKeyConfigured = useMemo(
+    () =>
+      Boolean(
+        ((import.meta.env as Record<string, string | undefined>).VITE_GEMINI_API_KEY ?? '').trim()
+      ),
+    []
   );
+
   const hasActiveApiKey =
     serverKeyConfigured || sessionApiKey.trim().length > 0 || readViteKeyConfigured;
 
@@ -77,6 +88,11 @@ export default function App() {
     () => sessions.find((s) => s.sessionId === activeSessionId) ?? null,
     [sessions, activeSessionId]
   );
+
+  const openApiKeyModal = useCallback(() => setIsApiKeyModalOpen(true), []);
+  const closeApiKeyModal = useCallback(() => setIsApiKeyModalOpen(false), []);
+  const openVerificationModal = useCallback(() => setIsVerificationModalOpen(true), []);
+  const closeVerificationModal = useCallback(() => setIsVerificationModalOpen(false), []);
 
   const runTriage = useCallback(
     async (params: {
@@ -130,6 +146,7 @@ export default function App() {
           createdAt: new Date().toISOString(),
           mode: result.mode,
           modelUsed: result.modelUsed,
+          cached: result.cached,
           language: params.targetLang,
           presetId: params.presetId,
           rawInputText: sanitizedExcerpt,
@@ -212,7 +229,6 @@ export default function App() {
   const handleLanguageChange = useCallback(
     (nextLang: OutputLanguage) => {
       setLanguage(nextLang);
-      // Automatically re-render simulated & offline-fallback sessions in the newly chosen language
       setSessions((prev) =>
         prev.map((entry) => {
           if (
@@ -275,14 +291,14 @@ export default function App() {
   const isHindi = language === 'hi';
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900">
+    <div className="flex min-h-screen flex-col bg-slate-50 text-slate-900">
       <Header
         language={language}
         onLanguageChange={handleLanguageChange}
         hasActiveApiKey={hasActiveApiKey}
         serverKeyConfigured={serverKeyConfigured}
-        onOpenApiKeyModal={() => setIsApiKeyModalOpen(true)}
-        onOpenVerificationModal={() => setIsVerificationModalOpen(true)}
+        onOpenApiKeyModal={openApiKeyModal}
+        onOpenVerificationModal={openVerificationModal}
       />
 
       {/* Screen-reader polite status region */}
@@ -290,7 +306,7 @@ export default function App() {
         {liveStatusMessage}
       </div>
 
-      <main className="mx-auto max-w-7xl px-4 py-5 sm:px-6 lg:px-8">
+      <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-5 sm:px-6 lg:px-8">
         {/* Session Triage History Bar */}
         {sessions.length > 0 && (
           <section
@@ -425,8 +441,9 @@ export default function App() {
                   language={language}
                   mode={activeSession.mode}
                   modelUsed={activeSession.modelUsed}
+                  cached={activeSession.cached}
                   createdAt={activeSession.createdAt}
-                  onOpenApiKeyModal={() => setIsApiKeyModalOpen(true)}
+                  onOpenApiKeyModal={openApiKeyModal}
                 />
 
                 <ActionChecklist
@@ -526,20 +543,43 @@ export default function App() {
         </div>
       </main>
 
-      <ApiKeyModal
-        isOpen={isApiKeyModalOpen}
-        language={language}
-        serverKeyConfigured={serverKeyConfigured}
-        sessionApiKey={sessionApiKey}
-        onSaveSessionKey={setSessionApiKey}
-        onClose={() => setIsApiKeyModalOpen(false)}
-      />
+      <footer className="border-t border-slate-200 bg-white">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2 px-4 py-3 text-xs text-slate-500 sm:px-6 lg:px-8">
+          <p>
+            {isHindi
+              ? 'LIFEBridge AI · केवल स्थितिजन्य जागरूकता के लिए · आपातकाल में 112 / 108 / 101 डायल करें'
+              : 'LIFEBridge AI · Situational awareness only · Dial 112 / 108 / 101 in emergencies'}
+          </p>
+          <p className="font-mono text-[11px] tabular-nums">
+            {isHindi
+              ? 'केवल सत्यापित भारतीय राष्ट्रीय हेल्पलाइन निर्देशिका'
+              : 'Verified Indian National Helpline Directory · Zero Fabrication'}
+          </p>
+        </div>
+      </footer>
 
-      <VerificationModal
-        isOpen={isVerificationModalOpen}
-        language={language}
-        onClose={() => setIsVerificationModalOpen(false)}
-      />
+      {isApiKeyModalOpen && (
+        <Suspense fallback={null}>
+          <ApiKeyModal
+            isOpen={isApiKeyModalOpen}
+            language={language}
+            serverKeyConfigured={serverKeyConfigured}
+            sessionApiKey={sessionApiKey}
+            onSaveSessionKey={setSessionApiKey}
+            onClose={closeApiKeyModal}
+          />
+        </Suspense>
+      )}
+
+      {isVerificationModalOpen && (
+        <Suspense fallback={null}>
+          <VerificationModal
+            isOpen={isVerificationModalOpen}
+            language={language}
+            onClose={closeVerificationModal}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

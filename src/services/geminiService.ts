@@ -7,6 +7,10 @@ import type {
   TriageRequestInput,
 } from '../types/emergency';
 import {
+  buildTriageCacheKey,
+  createTriageCache,
+} from '../utils/triageCache';
+import {
   runLocalContextualTriage,
   runSimulatedTriage,
 } from './simulatedTriage';
@@ -15,8 +19,35 @@ export interface TriageExecutionResult {
   analysis: EmergencyAnalysisPayload;
   mode: TriageMode;
   modelUsed?: string;
+  cached?: boolean;
 }
 
+export interface AnalyzeEmergencyOptions {
+  sessionApiKey?: string;
+  serverKeyConfigured: boolean;
+  signal?: AbortSignal;
+  bypassCache?: boolean;
+}
+
+const triageResponseCache = createTriageCache<TriageExecutionResult>(24, 15 * 60 * 1000);
+
+/**
+ * Clears the in-memory triage LRU/TTL response cache.
+ */
+export function clearTriageCache(): void {
+  triageResponseCache.clear();
+}
+
+/**
+ * Returns the number of currently stored triage responses in cache.
+ */
+export function getTriageCacheSize(): number {
+  return triageResponseCache.size;
+}
+
+/**
+ * Queries the backend proxy to check if a server-side GEMINI_API_KEY is configured.
+ */
 export async function fetchServerKeyStatus(signal?: AbortSignal): Promise<boolean> {
   try {
     const response = await fetch('/api/config-status', { signal });
@@ -35,7 +66,7 @@ function readOptionalViteKey(): string {
 
 async function briefFallbackDelay(signal?: AbortSignal): Promise<void> {
   await new Promise<void>((resolve, reject) => {
-    const timer = setTimeout(resolve, 240);
+    const timer = setTimeout(resolve, 180);
     signal?.addEventListener(
       'abort',
       () => {
@@ -81,27 +112,46 @@ function buildOfflineFallbackResult(
   };
 }
 
+/**
+ * Analyzes an unstructured multimodal emergency report using the bounded LRU/TTL cache,
+ * server-side Gemini 3.5 Flash Lite proxy (with 404 fallback), and deterministic local
+ * triage fallback when live AI is unavailable.
+ */
 export async function analyzeEmergency(
   input: TriageRequestInput,
-  options: {
-    sessionApiKey?: string;
-    serverKeyConfigured: boolean;
-    signal?: AbortSignal;
-  }
+  options: AnalyzeEmergencyOptions
 ): Promise<TriageExecutionResult> {
   const sanitizedText = sanitizeEmergencyText(input.text).text;
   const effectiveSessionKey =
     (options.sessionApiKey ?? '').trim() || readOptionalViteKey();
   const hasAnyKey = options.serverKeyConfigured || effectiveSessionKey.length > 0;
 
+  const cacheKey = buildTriageCacheKey({
+    normalizedText: sanitizedText,
+    outputLanguage: input.outputLanguage,
+    presetId: input.presetId,
+    hasLiveCredential: hasAnyKey,
+    image: input.image,
+    audio: input.audio,
+  });
+
+  if (!options.bypassCache) {
+    const cachedHit = triageResponseCache.get(cacheKey);
+    if (cachedHit) {
+      return { ...cachedHit, cached: true };
+    }
+  }
+
   // Zero-Key Fail-Safe: Demo Presets -> Simulated Preview; Custom Inputs -> Offline Triage Mode
   if (!hasAnyKey) {
     await briefFallbackDelay(options.signal);
-    return buildOfflineFallbackResult(
+    const offlineResult = buildOfflineFallbackResult(
       input,
       sanitizedText,
       input.presetId ? 'simulated' : 'offline-fallback'
     );
+    triageResponseCache.set(cacheKey, offlineResult);
+    return { ...offlineResult, cached: false };
   }
 
   const headers: Record<string, string> = {
@@ -126,12 +176,13 @@ export async function analyzeEmergency(
     });
 
     if (!response.ok) {
-      // Graceful automatic fallback on 404, quota, invalid key, or any upstream failure
-      return buildOfflineFallbackResult(
+      const fallback = buildOfflineFallbackResult(
         input,
         sanitizedText,
         input.presetId ? 'simulated' : 'offline-fallback'
       );
+      triageResponseCache.set(cacheKey, fallback);
+      return { ...fallback, cached: false };
     }
 
     const data = (await response.json()) as {
@@ -141,14 +192,16 @@ export async function analyzeEmergency(
     };
 
     if (!data.analysis) {
-      return buildOfflineFallbackResult(
+      const fallback = buildOfflineFallbackResult(
         input,
         sanitizedText,
         input.presetId ? 'simulated' : 'offline-fallback'
       );
+      triageResponseCache.set(cacheKey, fallback);
+      return { ...fallback, cached: false };
     }
 
-    return {
+    const liveResult: TriageExecutionResult = {
       analysis: {
         ...data.analysis,
         recommendedResourceIds: enforceVerifiedResources(
@@ -160,21 +213,27 @@ export async function analyzeEmergency(
       },
       mode: 'live',
       modelUsed: data.modelUsed ?? 'gemini-3.5-flash-lite',
+      cached: false,
     };
+    triageResponseCache.set(cacheKey, liveResult);
+    return liveResult;
   } catch (err) {
-    // Re-throw user-initiated cancellation so Cancel button behaves cleanly
     if (err instanceof DOMException && err.name === 'AbortError') {
       throw err;
     }
-    // Any network or unexpected failure automatically degrades to Offline Triage Mode
-    return buildOfflineFallbackResult(
+    const fallback = buildOfflineFallbackResult(
       input,
       sanitizedText,
       input.presetId ? 'simulated' : 'offline-fallback'
     );
+    triageResponseCache.set(cacheKey, fallback);
+    return { ...fallback, cached: false };
   }
 }
 
+/**
+ * Returns the localized plain-text shareable incident report for English or Hindi.
+ */
 export function getLocalizedReportText(
   analysis: EmergencyAnalysisPayload,
   language: OutputLanguage

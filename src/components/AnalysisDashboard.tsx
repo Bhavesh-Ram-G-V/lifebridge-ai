@@ -1,7 +1,5 @@
+import { useMemo } from 'react';
 import {
-  AlertOctagon,
-  AlertTriangle,
-  CheckCircle2,
   HelpCircle,
   Info,
   KeyRound,
@@ -11,70 +9,53 @@ import type {
   EmergencyAnalysisPayload,
   OutputLanguage,
   TriageMode,
-  UrgencyLevel,
 } from '../types/emergency';
+import {
+  formatIncidentTime,
+  getEngineDisplayLabel,
+  getUrgencyPresentation,
+} from '../utils/triageFormatters';
 
 interface AnalysisDashboardProps {
   analysis: EmergencyAnalysisPayload;
   language: OutputLanguage;
   mode: TriageMode;
   modelUsed?: string;
+  cached?: boolean;
   createdAt: string;
   onOpenApiKeyModal: () => void;
 }
 
-function getUrgencyConfig(urgency: UrgencyLevel, isHindi: boolean) {
-  switch (urgency) {
-    case 'CRITICAL':
-      return {
-        label: isHindi ? 'अत्यंत गंभीर (CRITICAL)' : 'CRITICAL',
-        classes: 'border-red-200 bg-red-50 text-red-800',
-        Icon: AlertOctagon,
-      };
-    case 'HIGH':
-      return {
-        label: isHindi ? 'उच्च प्राथमिकता (HIGH)' : 'HIGH',
-        classes: 'border-amber-200 bg-amber-50 text-amber-900',
-        Icon: AlertTriangle,
-      };
-    case 'MODERATE':
-      return {
-        label: isHindi ? 'मध्यम (MODERATE)' : 'MODERATE',
-        classes: 'border-blue-200 bg-blue-50 text-blue-800',
-        Icon: Info,
-      };
-    case 'LOW':
-      return {
-        label: isHindi ? 'सामान्य (LOW)' : 'LOW',
-        classes: 'border-emerald-200 bg-emerald-50 text-emerald-800',
-        Icon: CheckCircle2,
-      };
-  }
-}
-
+/**
+ * Displays structured emergency situational intelligence, urgency presentation,
+ * uncertainty note, detected risks, and missing critical responder prompts.
+ */
 export function AnalysisDashboard({
   analysis,
   language,
   mode,
   modelUsed,
+  cached,
   createdAt,
   onOpenApiKeyModal,
 }: AnalysisDashboardProps) {
   const isHindi = language === 'hi';
-  const urgency = getUrgencyConfig(analysis.urgencyLevel, isHindi);
+
+  const urgency = useMemo(
+    () => getUrgencyPresentation(analysis.urgencyLevel, language),
+    [analysis.urgencyLevel, language]
+  );
   const UrgencyIcon = urgency.Icon;
 
-  const formattedTime = new Date(createdAt).toLocaleTimeString([], {
-    hour: '2-digit',
-    minute: '2-digit',
-  });
+  const formattedTime = useMemo(
+    () => formatIncidentTime(createdAt),
+    [createdAt]
+  );
 
-  const engineLabel =
-    mode === 'live'
-      ? modelUsed ?? 'gemini-3.5-flash-lite'
-      : mode === 'offline-fallback'
-        ? 'Offline Triage Engine'
-        : 'Deterministic Preview';
+  const engineLabel = useMemo(
+    () => getEngineDisplayLabel(mode, modelUsed),
+    [mode, modelUsed]
+  );
 
   return (
     <section
@@ -127,12 +108,20 @@ export function AnalysisDashboard({
           <span>{urgency.label}</span>
         </span>
 
-        <div className="flex items-center gap-2 text-xs text-slate-500">
+        <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
           <span className="font-medium text-slate-700">{analysis.category}</span>
           <span aria-hidden="true">·</span>
           <span className="font-mono tabular-nums">{formattedTime}</span>
           <span aria-hidden="true">·</span>
           <span>{engineLabel}</span>
+          {cached && (
+            <>
+              <span aria-hidden="true">·</span>
+              <span className="text-emerald-700 font-medium">
+                {isHindi ? 'कैश परिणाम' : 'Cached'}
+              </span>
+            </>
+          )}
         </div>
       </div>
 

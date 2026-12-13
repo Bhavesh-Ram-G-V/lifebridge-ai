@@ -55,6 +55,7 @@ export interface TriageSessionEntry {
   createdAt: string;
   mode: TriageMode;
   modelUsed?: string;
+  cached?: boolean;
   language: OutputLanguage;
   presetId?: PresetId;
   rawInputText: string;

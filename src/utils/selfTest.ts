@@ -1,4 +1,5 @@
 import {
+  VERIFIED_RESOURCES,
   enforceVerifiedResources,
   isVerifiedResourceId,
 } from '../data/verifiedResources';
@@ -10,10 +11,14 @@ import {
   validateMagicBytes,
   validateMimeType,
 } from '../security/inputValidator';
-import { runSimulatedTriage } from '../services/simulatedTriage';
+import {
+  runLocalContextualTriage,
+  runSimulatedTriage,
+} from '../services/simulatedTriage';
 import type { SelfTestCheckResult } from '../types/emergency';
 import { generateFloodSchoolPresetImage } from './canvasPreset';
 import { normalizeEmergencyAnalysis } from './schemaNormalizer';
+import { buildTriageCacheKey, createTriageCache } from './triageCache';
 
 function measureCheck(
   id: string,
@@ -43,6 +48,10 @@ function measureCheck(
   }
 }
 
+/**
+ * Executes 10 deterministic in-browser security, caching, normalization,
+ * and offline fallback verification checks without making external API calls.
+ */
 export function runVerificationSuite(): SelfTestCheckResult[] {
   return [
     measureCheck('xss-sanitization', 'Text sanitization & XSS stripping', () => {
@@ -112,8 +121,10 @@ export function runVerificationSuite(): SelfTestCheckResult[] {
 
     measureCheck(
       'resource-whitelist',
-      'Verified resource whitelist enforcement',
+      'Verified Indian helpline whitelist enforcement',
       () => {
+        const expectedCoreIds = ['112', '108', '101', '1070', '1098', '181', '1073', '1967'];
+        const hasAllCoreIds = expectedCoreIds.every((id) => isVerifiedResourceId(id));
         const filtered = enforceVerifiedResources([
           { id: '9999999999', reason: 'Hallucinated local number' },
           { id: '911', reason: 'Non-Indian emergency number' },
@@ -124,12 +135,17 @@ export function runVerificationSuite(): SelfTestCheckResult[] {
         const blockedFake = !filtered.some(
           (item) => item.id === '9999999999' || item.id === '911'
         );
-        const passed = allVerified && blockedFake && filtered.length === 2;
+        const passed =
+          hasAllCoreIds &&
+          VERIFIED_RESOURCES.length === 8 &&
+          allVerified &&
+          blockedFake &&
+          filtered.length === 2;
         return {
           passed,
           detail: passed
-            ? 'Blocked hallucinated numbers (9999999999, 911) and retained verified IDs (1070, 112).'
-            : 'Whitelist failed to strip unverified numbers.',
+            ? 'Blocked hallucinated numbers (9999999999, 911) and verified all 8 Indian emergency IDs.'
+            : 'Whitelist failed to strip unverified numbers or core IDs were missing.',
         };
       }
     ),
@@ -171,8 +187,8 @@ export function runVerificationSuite(): SelfTestCheckResult[] {
     ),
 
     measureCheck(
-      'offline-fallback',
-      'Offline deterministic fallback triage verification',
+      'offline-presets',
+      'Offline deterministic preset triage verification',
       () => {
         const floodEn = runSimulatedTriage('flood-school', 'en', true);
         const accidentHi = runSimulatedTriage('hindi-accident', 'hi', false);
@@ -188,6 +204,89 @@ export function runVerificationSuite(): SelfTestCheckResult[] {
           detail: passed
             ? 'Verified all 3 preset scenarios produce schema-identical bilingual output offline.'
             : 'Simulated triage output did not meet schema expectations.',
+        };
+      }
+    ),
+
+    measureCheck(
+      'contextual-offline-fallback',
+      'Contextual offline fallback on custom crisis text',
+      () => {
+        const landslideEn = runLocalContextualTriage({
+          text: 'landslide in wayanad near bridge, people trapped under mud',
+          lang: 'en',
+          hasAttachedImage: false,
+          hasAttachedAudio: false,
+        });
+        const fireHi = runLocalContextualTriage({
+          text: 'रसोई में गैस लीक और आग की लपटें',
+          lang: 'hi',
+          hasAttachedImage: false,
+          hasAttachedAudio: true,
+        });
+        const passed =
+          landslideEn.urgencyLevel === 'CRITICAL' &&
+          landslideEn.recommendedResourceIds.some((r) => r.id === '1070') &&
+          landslideEn.recommendedResourceIds.every((r) => isVerifiedResourceId(r.id)) &&
+          fireHi.recommendedResourceIds.some((r) => r.id === '101') &&
+          fireHi.actionPlan.length >= 4 &&
+          fireHi.shareableReportHindi.length > 30;
+        return {
+          passed,
+          detail: passed
+            ? 'Confirmed contextual offline fallback classifies landslide/fire inputs and enforces verified IDs.'
+            : 'Contextual offline fallback failed to classify or route verified helplines.',
+        };
+      }
+    ),
+
+    measureCheck(
+      'lru-ttl-cache',
+      'LRU/TTL response cache hit, miss, eviction & expiry',
+      () => {
+        const cache = createTriageCache<string>(2, 1000);
+        const baseNow = 10_000;
+        const k1 = buildTriageCacheKey({
+          normalizedText: '  Flood   near school ',
+          outputLanguage: 'en',
+          hasLiveCredential: false,
+        });
+        const k1Same = buildTriageCacheKey({
+          normalizedText: 'flood near school',
+          outputLanguage: 'en',
+          hasLiveCredential: false,
+        });
+        const k2 = buildTriageCacheKey({
+          normalizedText: 'highway accident',
+          outputLanguage: 'en',
+          hasLiveCredential: false,
+        });
+        const k3 = buildTriageCacheKey({
+          normalizedText: 'fire near market',
+          outputLanguage: 'en',
+          hasLiveCredential: false,
+        });
+
+        const initialMiss = cache.get(k1, baseNow) === undefined;
+        cache.set(k1, 'res-1', baseNow);
+        const normalizedHit = cache.get(k1Same, baseNow + 100) === 'res-1';
+        cache.set(k2, 'res-2', baseNow + 150);
+        // Touch k1 so k2 becomes least-recently-used before adding k3
+        cache.get(k1, baseNow + 200);
+        cache.set(k3, 'res-3', baseNow + 250);
+
+        const evictedLru =
+          cache.get(k2, baseNow + 300) === undefined &&
+          cache.get(k1, baseNow + 300) === 'res-1' &&
+          cache.get(k3, baseNow + 300) === 'res-3';
+        const expiredAfterTtl = cache.get(k1, baseNow + 1500) === undefined;
+
+        const passed = k1 === k1Same && initialMiss && normalizedHit && evictedLru && expiredAfterTtl;
+        return {
+          passed,
+          detail: passed
+            ? 'Verified normalized cache key hit/miss, capacity-2 LRU eviction, and TTL expiration.'
+            : 'LRU/TTL cache semantics failed validation.',
         };
       }
     ),

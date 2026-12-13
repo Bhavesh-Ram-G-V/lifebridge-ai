@@ -1,3 +1,5 @@
+import type { TriageErrorCode } from '../utils/triageErrors';
+
 export const MAX_TEXT_LENGTH = 4000;
 export const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024; // 10 MB
 
@@ -29,9 +31,13 @@ export interface SanitizedTextResult {
 export interface FileValidationResult {
   valid: boolean;
   normalizedMime: string;
+  errorCode?: TriageErrorCode;
   error?: string;
 }
 
+/**
+ * Strips codec parameters and normalizes equivalent audio MIME aliases.
+ */
 export function normalizeMimeType(rawMime: string): string {
   const base = rawMime.split(';')[0]?.trim().toLowerCase() ?? '';
   if (base === 'audio/x-m4a') {
@@ -43,6 +49,9 @@ export function normalizeMimeType(rawMime: string): string {
   return base;
 }
 
+/**
+ * Checks whether a MIME type belongs to the strict image or audio allowlist.
+ */
 export function validateMimeType(
   rawMime: string,
   kind: 'image' | 'audio'
@@ -54,6 +63,9 @@ export function validateMimeType(
   return (ALLOWED_AUDIO_MIMES as readonly string[]).includes(normalized);
 }
 
+/**
+ * Verifies a payload size is strictly positive and within the 10 MB security cap.
+ */
 export function validateFileSize(sizeBytes: number): boolean {
   return Number.isFinite(sizeBytes) && sizeBytes > 0 && sizeBytes <= MAX_FILE_SIZE_BYTES;
 }
@@ -138,6 +150,9 @@ export function validateMagicBytes(
   return false;
 }
 
+/**
+ * Validates an uploaded browser File against MIME allowlist, 10 MB cap, and magic-byte header.
+ */
 export async function validateUploadedFile(
   file: File,
   kind: 'image' | 'audio'
@@ -147,6 +162,7 @@ export async function validateUploadedFile(
     return {
       valid: false,
       normalizedMime,
+      errorCode: 'UNSUPPORTED_MIME',
       error:
         kind === 'image'
           ? 'Unsupported image format. Please upload a JPEG, PNG, or WebP file.'
@@ -158,6 +174,7 @@ export async function validateUploadedFile(
     return {
       valid: false,
       normalizedMime,
+      errorCode: 'FILE_TOO_LARGE',
       error:
         file.size === 0
           ? 'Selected file is empty.'
@@ -171,6 +188,7 @@ export async function validateUploadedFile(
     return {
       valid: false,
       normalizedMime,
+      errorCode: 'MAGIC_BYTE_MISMATCH',
       error: 'File content does not match its declared media format.',
     };
   }
@@ -178,6 +196,10 @@ export async function validateUploadedFile(
   return { valid: true, normalizedMime };
 }
 
+/**
+ * Strips script/style tags, inline event handlers, unsafe URI schemes, and control
+ * characters while preserving Unicode Devanagari/English text up to MAX_TEXT_LENGTH.
+ */
 export function sanitizeEmergencyText(raw: string): SanitizedTextResult {
   if (typeof raw !== 'string') {
     return { text: '', truncated: false, removedUnsafe: false };
@@ -216,10 +238,16 @@ export function sanitizeEmergencyText(raw: string): SanitizedTextResult {
   };
 }
 
+/**
+ * Ensures dial strings contain only 2 to 6 numeric digits before building a tel: URI.
+ */
 export function isSafeTelHref(dialNumber: string): boolean {
   return /^[0-9]{2,6}$/.test(dialNumber.trim());
 }
 
+/**
+ * Builds a sanitized WhatsApp share URL from an incident report text.
+ */
 export function buildWhatsAppShareUrl(reportText: string): string {
   const sanitized = sanitizeEmergencyText(reportText).text;
   return `https://wa.me/?text=${encodeURIComponent(sanitized)}`;

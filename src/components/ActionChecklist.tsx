@@ -1,9 +1,7 @@
+import { useMemo } from 'react';
 import { CheckSquare, Clock } from 'lucide-react';
-import type {
-  ActionStep,
-  ActionTimeframe,
-  OutputLanguage,
-} from '../types/emergency';
+import type { ActionStep, OutputLanguage } from '../types/emergency';
+import { TIMEFRAME_ORDER, getTimeframeLabel } from '../utils/triageFormatters';
 
 interface ActionChecklistProps {
   actionPlan: ActionStep[];
@@ -12,24 +10,9 @@ interface ActionChecklistProps {
   language: OutputLanguage;
 }
 
-const TIMEFRAME_ORDER: readonly ActionTimeframe[] = [
-  'Immediate (0-5 min)',
-  'Short-Term (5-30 min)',
-  'Follow-Up',
-];
-
-function getTimeframeLabel(timeframe: ActionTimeframe, isHindi: boolean): string {
-  if (!isHindi) return timeframe;
-  switch (timeframe) {
-    case 'Immediate (0-5 min)':
-      return 'तत्काल (0-5 मिनट)';
-    case 'Short-Term (5-30 min)':
-      return 'अल्पकालिक (5-30 मिनट)';
-    case 'Follow-Up':
-      return 'अनुवर्ती कार्रवाई (Follow-Up)';
-  }
-}
-
+/**
+ * Interactive timeframe-grouped safety checklist with live completion progress.
+ */
 export function ActionChecklist({
   actionPlan,
   completedStepNumbers,
@@ -37,11 +20,31 @@ export function ActionChecklist({
   language,
 }: ActionChecklistProps) {
   const isHindi = language === 'hi';
-  const totalSteps = actionPlan.length;
-  const completedCount = actionPlan.filter((step) =>
-    completedStepNumbers.includes(step.stepNumber)
-  ).length;
-  const progressPct = totalSteps > 0 ? Math.round((completedCount / totalSteps) * 100) : 0;
+
+  const completedSet = useMemo(
+    () => new Set(completedStepNumbers),
+    [completedStepNumbers]
+  );
+
+  const { totalSteps, completedCount, progressPct, groupedSteps } = useMemo(() => {
+    const total = actionPlan.length;
+    const completed = actionPlan.filter((step) =>
+      completedSet.has(step.stepNumber)
+    ).length;
+    const pct = total > 0 ? Math.round((completed / total) * 100) : 0;
+    const groups = TIMEFRAME_ORDER.map((timeframe) => ({
+      timeframe,
+      label: getTimeframeLabel(timeframe, language),
+      steps: actionPlan.filter((s) => s.timeframe === timeframe),
+    })).filter((g) => g.steps.length > 0);
+
+    return {
+      totalSteps: total,
+      completedCount: completed,
+      progressPct: pct,
+      groupedSteps: groups,
+    };
+  }, [actionPlan, completedSet, language]);
 
   return (
     <section
@@ -84,65 +87,60 @@ export function ActionChecklist({
 
       {/* Grouped Action Steps */}
       <div className="mt-5 space-y-5">
-        {TIMEFRAME_ORDER.map((timeframe) => {
-          const groupSteps = actionPlan.filter((s) => s.timeframe === timeframe);
-          if (groupSteps.length === 0) return null;
-
-          return (
-            <div key={timeframe} className="space-y-2.5">
-              <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-600">
-                <Clock className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
-                <span>{getTimeframeLabel(timeframe, isHindi)}</span>
-              </div>
-
-              <div className="divide-y divide-slate-100 rounded-xl border border-slate-200">
-                {groupSteps.map((step) => {
-                  const isChecked = completedStepNumbers.includes(step.stepNumber);
-                  const checkboxId = `action-step-${step.stepNumber}`;
-
-                  return (
-                    <label
-                      key={step.stepNumber}
-                      htmlFor={checkboxId}
-                      className={`flex min-h-[56px] cursor-pointer items-start gap-3 p-3.5 transition-colors first:rounded-t-xl last:rounded-b-xl ${
-                        isChecked
-                          ? 'bg-emerald-50/50 text-slate-500'
-                          : 'bg-white hover:bg-slate-50'
-                      }`}
-                    >
-                      <input
-                        id={checkboxId}
-                        type="checkbox"
-                        checked={isChecked}
-                        onChange={() => onToggleStep(step.stepNumber)}
-                        className="mt-0.5 h-5 w-5 shrink-0 cursor-pointer rounded border-slate-300 accent-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
-                      />
-                      <div className="min-w-0 flex-1">
-                        <p
-                          className={`text-sm font-semibold ${
-                            isChecked ? 'line-through text-slate-500' : 'text-slate-900'
-                          }`}
-                        >
-                          <span className="mr-1.5 font-mono text-xs text-slate-400 tabular-nums">
-                            {String(step.stepNumber).padStart(2, '0')}.
-                          </span>
-                          {step.title}
-                        </p>
-                        <p
-                          className={`mt-1 text-xs leading-relaxed ${
-                            isChecked ? 'text-slate-400' : 'text-slate-600'
-                          }`}
-                        >
-                          {step.instruction}
-                        </p>
-                      </div>
-                    </label>
-                  );
-                })}
-              </div>
+        {groupedSteps.map((group) => (
+          <div key={group.timeframe} className="space-y-2.5">
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-600">
+              <Clock className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
+              <span>{group.label}</span>
             </div>
-          );
-        })}
+
+            <div className="divide-y divide-slate-100 rounded-xl border border-slate-200">
+              {group.steps.map((step) => {
+                const isChecked = completedSet.has(step.stepNumber);
+                const checkboxId = `action-step-${step.stepNumber}`;
+
+                return (
+                  <label
+                    key={step.stepNumber}
+                    htmlFor={checkboxId}
+                    className={`flex min-h-[56px] cursor-pointer items-start gap-3 p-3.5 transition-colors first:rounded-t-xl last:rounded-b-xl ${
+                      isChecked
+                        ? 'bg-emerald-50/50 text-slate-500'
+                        : 'bg-white hover:bg-slate-50'
+                    }`}
+                  >
+                    <input
+                      id={checkboxId}
+                      type="checkbox"
+                      checked={isChecked}
+                      onChange={() => onToggleStep(step.stepNumber)}
+                      className="mt-0.5 h-5 w-5 shrink-0 cursor-pointer rounded border-slate-300 accent-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <p
+                        className={`text-sm font-semibold ${
+                          isChecked ? 'line-through text-slate-500' : 'text-slate-900'
+                        }`}
+                      >
+                        <span className="mr-1.5 font-mono text-xs text-slate-400 tabular-nums">
+                          {String(step.stepNumber).padStart(2, '0')}.
+                        </span>
+                        {step.title}
+                      </p>
+                      <p
+                        className={`mt-1 text-xs leading-relaxed ${
+                          isChecked ? 'text-slate-400' : 'text-slate-600'
+                        }`}
+                      >
+                        {step.instruction}
+                      </p>
+                    </div>
+                  </label>
+                );
+              })}
+            </div>
+          </div>
+        ))}
       </div>
     </section>
   );
