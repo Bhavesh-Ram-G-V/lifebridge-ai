@@ -17,13 +17,12 @@ import { ShareableReport } from './components/ShareableReport';
 import { VerificationModal } from './components/VerificationModal';
 import { sanitizeEmergencyText } from './security/inputValidator';
 import {
-  MissingApiKeyError,
   analyzeEmergency,
   fetchServerKeyStatus,
 } from './services/geminiService';
 import {
   type DemoPresetDefinition,
-  runSimulatedTriage,
+  runLocalContextualTriage,
 } from './services/simulatedTriage';
 import type {
   AudioAttachment,
@@ -130,8 +129,10 @@ export default function App() {
           sessionId: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
           createdAt: new Date().toISOString(),
           mode: result.mode,
+          modelUsed: result.modelUsed,
           language: params.targetLang,
           presetId: params.presetId,
+          rawInputText: sanitizedExcerpt,
           inputExcerpt:
             sanitizedExcerpt.slice(0, 60) ||
             result.analysis.incidentTitle.slice(0, 60),
@@ -151,12 +152,6 @@ export default function App() {
       } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') {
           setLiveStatusMessage('Analysis cancelled.');
-          return;
-        }
-        if (err instanceof MissingApiKeyError) {
-          setErrorMessage(err.message);
-          setIsApiKeyModalOpen(true);
-          setLiveStatusMessage('Gemini API key required for custom analysis.');
           return;
         }
         const message =
@@ -217,18 +212,23 @@ export default function App() {
   const handleLanguageChange = useCallback(
     (nextLang: OutputLanguage) => {
       setLanguage(nextLang);
-      // Automatically re-render simulated preset sessions in the newly chosen language
+      // Automatically re-render simulated & offline-fallback sessions in the newly chosen language
       setSessions((prev) =>
         prev.map((entry) => {
           if (
             entry.sessionId === activeSessionId &&
-            entry.mode === 'simulated' &&
-            entry.presetId
+            (entry.mode === 'simulated' || entry.mode === 'offline-fallback')
           ) {
             return {
               ...entry,
               language: nextLang,
-              analysis: runSimulatedTriage(entry.presetId, nextLang, entry.hasImage),
+              analysis: runLocalContextualTriage({
+                text: entry.rawInputText,
+                lang: nextLang,
+                presetId: entry.presetId,
+                hasAttachedImage: entry.hasImage,
+                hasAttachedAudio: entry.hasAudio,
+              }),
             };
           }
           return entry;
@@ -424,6 +424,7 @@ export default function App() {
                   analysis={activeSession.analysis}
                   language={language}
                   mode={activeSession.mode}
+                  modelUsed={activeSession.modelUsed}
                   createdAt={activeSession.createdAt}
                   onOpenApiKeyModal={() => setIsApiKeyModalOpen(true)}
                 />

@@ -48,12 +48,16 @@ export interface EmergencyAnalysisPayload {
   missingCriticalInfo: string[];
 }
 
+export type TriageMode = 'live' | 'simulated' | 'offline-fallback';
+
 export interface TriageSessionEntry {
   sessionId: string;
   createdAt: string;
-  mode: 'live' | 'simulated';
+  mode: TriageMode;
+  modelUsed?: string;
   language: OutputLanguage;
   presetId?: PresetId;
+  rawInputText: string;
   inputExcerpt: string;
   hasImage: boolean;
   hasAudio: boolean;

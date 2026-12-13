@@ -140,10 +140,34 @@ function buildSystemInstruction(outputLanguage: OutputLanguage): string {
   ].join('\n');
 }
 
+const GEMINI_MODEL_CANDIDATES = [
+  'gemini-3.5-flash-lite',
+  'gemini-2.5-flash-lite',
+  'gemini-2.5-pro',
+] as const;
+
+function isModelNotFoundError(err: unknown): boolean {
+  const message =
+    err instanceof Error
+      ? err.message.toLowerCase()
+      : String(err ?? '').toLowerCase();
+  return (
+    message.includes('404') ||
+    message.includes('not_found') ||
+    message.includes('not found') ||
+    message.includes('is not supported for generatecontent')
+  );
+}
+
+export interface GeminiTriageServerResult {
+  analysis: EmergencyAnalysisPayload;
+  modelUsed: string;
+}
+
 export async function analyzeCrisisWithGemini(
   input: TriageRequestInput,
   apiKey: string
-): Promise<EmergencyAnalysisPayload> {
+): Promise<GeminiTriageServerResult> {
   const sanitizedText = sanitizeEmergencyText(input.text ?? '').text;
 
   if (!sanitizedText && !input.image && !input.audio) {
@@ -205,27 +229,48 @@ export async function analyzeCrisisWithGemini(
     },
   });
 
-  const response = await ai.models.generateContent({
-    model: 'gemini-2.5-flash',
-    contents: { parts },
-    config: {
-      systemInstruction: buildSystemInstruction(input.outputLanguage),
-      responseMimeType: 'application/json',
-      responseSchema: TRIAGE_RESPONSE_SCHEMA,
-    },
-  });
+  let lastError: unknown;
 
-  const rawText = (response.text ?? '').trim();
-  if (!rawText) {
-    throw new Error('Gemini returned an empty response. Please try again.');
+  for (let i = 0; i < GEMINI_MODEL_CANDIDATES.length; i += 1) {
+    const modelName = GEMINI_MODEL_CANDIDATES[i];
+    try {
+      const response = await ai.models.generateContent({
+        model: modelName,
+        contents: { parts },
+        config: {
+          systemInstruction: buildSystemInstruction(input.outputLanguage),
+          responseMimeType: 'application/json',
+          responseSchema: TRIAGE_RESPONSE_SCHEMA,
+        },
+      });
+
+      const rawText = (response.text ?? '').trim();
+      if (!rawText) {
+        throw new Error('Gemini returned an empty response. Please try again.');
+      }
+
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(rawText);
+      } catch {
+        throw new Error('Unable to parse structured triage output from Gemini.');
+      }
+
+      return {
+        analysis: normalizeEmergencyAnalysis(parsed, input.outputLanguage),
+        modelUsed: modelName,
+      };
+    } catch (err) {
+      lastError = err;
+      const hasMoreModels = i < GEMINI_MODEL_CANDIDATES.length - 1;
+      if (hasMoreModels && isModelNotFoundError(err)) {
+        continue;
+      }
+      throw err;
+    }
   }
 
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(rawText);
-  } catch {
-    throw new Error('Unable to parse structured triage output from Gemini.');
-  }
-
-  return normalizeEmergencyAnalysis(parsed, input.outputLanguage);
+  throw lastError instanceof Error
+    ? lastError
+    : new Error('Unable to reach Gemini models.');
 }

@@ -10,13 +10,15 @@ import {
 import type {
   EmergencyAnalysisPayload,
   OutputLanguage,
+  TriageMode,
   UrgencyLevel,
 } from '../types/emergency';
 
 interface AnalysisDashboardProps {
   analysis: EmergencyAnalysisPayload;
   language: OutputLanguage;
-  mode: 'live' | 'simulated';
+  mode: TriageMode;
+  modelUsed?: string;
   createdAt: string;
   onOpenApiKeyModal: () => void;
 }
@@ -54,6 +56,7 @@ export function AnalysisDashboard({
   analysis,
   language,
   mode,
+  modelUsed,
   createdAt,
   onOpenApiKeyModal,
 }: AnalysisDashboardProps) {
@@ -66,12 +69,19 @@ export function AnalysisDashboard({
     minute: '2-digit',
   });
 
+  const engineLabel =
+    mode === 'live'
+      ? modelUsed ?? 'gemini-3.5-flash-lite'
+      : mode === 'offline-fallback'
+        ? 'Offline Triage Engine'
+        : 'Deterministic Preview';
+
   return (
     <section
       aria-labelledby="triage-summary-title"
       className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-6"
     >
-      {/* Zero-Key Simulated Preview Banner */}
+      {/* Zero-Key Simulated Preview or Offline Triage Fallback Banner */}
       {mode === 'simulated' && (
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-950">
           <div className="flex items-center gap-2 font-medium">
@@ -91,6 +101,23 @@ export function AnalysisDashboard({
         </div>
       )}
 
+      {mode === 'offline-fallback' && (
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-blue-200 bg-blue-50 px-3.5 py-2.5 text-xs text-blue-950">
+          <div className="flex items-center gap-2 font-medium">
+            <Info className="h-4 w-4 shrink-0 text-blue-700" aria-hidden="true" />
+            <span>Offline Triage Mode — Live Gemini Unavailable</span>
+          </div>
+          <button
+            type="button"
+            onClick={onOpenApiKeyModal}
+            className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-blue-300 bg-white px-2.5 py-1 text-xs font-semibold text-blue-950 hover:bg-blue-100 whitespace-nowrap"
+          >
+            <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>{isHindi ? 'API कुंजी जांचें' : 'API Key Settings'}</span>
+          </button>
+        </div>
+      )}
+
       {/* Header Row: Urgency Badge + Unboxed Metadata */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <span
@@ -105,7 +132,7 @@ export function AnalysisDashboard({
           <span aria-hidden="true">·</span>
           <span className="font-mono tabular-nums">{formattedTime}</span>
           <span aria-hidden="true">·</span>
-          <span>{mode === 'live' ? 'Gemini 2.5 Flash' : 'Deterministic Preview'}</span>
+          <span>{engineLabel}</span>
         </div>
       </div>
 

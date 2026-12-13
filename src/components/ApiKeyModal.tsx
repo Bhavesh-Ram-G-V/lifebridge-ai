@@ -95,7 +95,7 @@ export function ApiKeyModal({
                 <p className="mt-1 leading-relaxed text-emerald-800">
                   {isHindi
                     ? 'लाइव मल्टीमॉडल विश्लेषण सीधे सर्वर प्रॉक्सी से चल रहा है। आपको नीचे अलग से कुंजी डालने की आवश्यकता नहीं है।'
-                    : 'Live Gemini 2.5 Flash multimodal triage is running directly via the server environment. You do not need to enter a key below.'}
+                    : 'Live Gemini 3.5 Flash Lite multimodal triage is running directly via the server environment. You do not need to enter a key below.'}
                 </p>
               </div>
             </div>

@@ -3,20 +3,18 @@ import { sanitizeEmergencyText } from '../security/inputValidator';
 import type {
   EmergencyAnalysisPayload,
   OutputLanguage,
+  TriageMode,
   TriageRequestInput,
 } from '../types/emergency';
-import { runSimulatedTriage } from './simulatedTriage';
+import {
+  runLocalContextualTriage,
+  runSimulatedTriage,
+} from './simulatedTriage';
 
 export interface TriageExecutionResult {
   analysis: EmergencyAnalysisPayload;
-  mode: 'live' | 'simulated';
-}
-
-export class MissingApiKeyError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = 'MissingApiKeyError';
-  }
+  mode: TriageMode;
+  modelUsed?: string;
 }
 
 export async function fetchServerKeyStatus(signal?: AbortSignal): Promise<boolean> {
@@ -35,6 +33,54 @@ function readOptionalViteKey(): string {
   return (env.VITE_GEMINI_API_KEY ?? '').trim();
 }
 
+async function briefFallbackDelay(signal?: AbortSignal): Promise<void> {
+  await new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(resolve, 240);
+    signal?.addEventListener(
+      'abort',
+      () => {
+        clearTimeout(timer);
+        reject(new DOMException('Analysis aborted', 'AbortError'));
+      },
+      { once: true }
+    );
+  });
+}
+
+function buildOfflineFallbackResult(
+  input: TriageRequestInput,
+  sanitizedText: string,
+  mode: 'simulated' | 'offline-fallback'
+): TriageExecutionResult {
+  const analysis =
+    mode === 'simulated' && input.presetId
+      ? runSimulatedTriage(
+          input.presetId,
+          input.outputLanguage,
+          Boolean(input.image)
+        )
+      : runLocalContextualTriage({
+          text: sanitizedText,
+          lang: input.outputLanguage,
+          presetId: input.presetId,
+          hasAttachedImage: Boolean(input.image),
+          hasAttachedAudio: Boolean(input.audio),
+        });
+
+  return {
+    analysis: {
+      ...analysis,
+      recommendedResourceIds: enforceVerifiedResources(
+        analysis.recommendedResourceIds,
+        input.outputLanguage === 'hi'
+          ? 'सत्यापित राष्ट्रीय आपातकालीन सहायता।'
+          : 'Verified national emergency dispatch.'
+      ),
+    },
+    mode,
+  };
+}
+
 export async function analyzeEmergency(
   input: TriageRequestInput,
   options: {
@@ -44,43 +90,17 @@ export async function analyzeEmergency(
   }
 ): Promise<TriageExecutionResult> {
   const sanitizedText = sanitizeEmergencyText(input.text).text;
-  const effectiveSessionKey = (options.sessionApiKey ?? '').trim() || readOptionalViteKey();
+  const effectiveSessionKey =
+    (options.sessionApiKey ?? '').trim() || readOptionalViteKey();
   const hasAnyKey = options.serverKeyConfigured || effectiveSessionKey.length > 0;
 
-  // Zero-Key Evaluator Fail-Safe for the 3 Demo Presets
-  if (!hasAnyKey && input.presetId) {
-    // Brief natural micro-delay so loading state and cancellation remain verifiable
-    await new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(resolve, 260);
-      options.signal?.addEventListener(
-        'abort',
-        () => {
-          clearTimeout(timer);
-          reject(new DOMException('Analysis aborted', 'AbortError'));
-        },
-        { once: true }
-      );
-    });
-
-    const simulated = runSimulatedTriage(
-      input.presetId,
-      input.outputLanguage,
-      Boolean(input.image)
-    );
-    return {
-      analysis: {
-        ...simulated,
-        recommendedResourceIds: enforceVerifiedResources(simulated.recommendedResourceIds),
-      },
-      mode: 'simulated',
-    };
-  }
-
+  // Zero-Key Fail-Safe: Demo Presets -> Simulated Preview; Custom Inputs -> Offline Triage Mode
   if (!hasAnyKey) {
-    throw new MissingApiKeyError(
-      input.outputLanguage === 'hi'
-        ? 'कस्टम इनपुट के लाइव एआई विश्लेषण के लिए Gemini API कुंजी आवश्यक है। कृपया API Key Settings में कुंजी जोड़ें या ऊपर दिए गए 3 डेमो प्रीसेट का उपयोग करें।'
-        : 'Add a Gemini API Key in API Key Settings to analyze custom reports, or click one of the 3 Demo Presets for an instant Simulated Preview.'
+    await briefFallbackDelay(options.signal);
+    return buildOfflineFallbackResult(
+      input,
+      sanitizedText,
+      input.presetId ? 'simulated' : 'offline-fallback'
     );
   }
 
@@ -91,57 +111,68 @@ export async function analyzeEmergency(
     headers['X-Gemini-Session-Key'] = effectiveSessionKey;
   }
 
-  const response = await fetch('/api/triage', {
-    method: 'POST',
-    headers,
-    signal: options.signal,
-    body: JSON.stringify({
-      text: sanitizedText,
-      outputLanguage: input.outputLanguage,
-      presetId: input.presetId,
-      image: input.image,
-      audio: input.audio,
-    }),
-  });
+  try {
+    const response = await fetch('/api/triage', {
+      method: 'POST',
+      headers,
+      signal: options.signal,
+      body: JSON.stringify({
+        text: sanitizedText,
+        outputLanguage: input.outputLanguage,
+        presetId: input.presetId,
+        image: input.image,
+        audio: input.audio,
+      }),
+    });
 
-  if (!response.ok) {
-    const errorBody = (await response.json().catch(() => ({}))) as {
-      code?: string;
-      error?: string;
-    };
-    if (response.status === 401 && errorBody.code === 'MISSING_API_KEY') {
-      if (input.presetId) {
-        const simulated = runSimulatedTriage(
-          input.presetId,
-          input.outputLanguage,
-          Boolean(input.image)
-        );
-        return { analysis: simulated, mode: 'simulated' };
-      }
-      throw new MissingApiKeyError(
-        errorBody.error ?? 'Gemini API key is required for custom multimodal analysis.'
+    if (!response.ok) {
+      // Graceful automatic fallback on 404, quota, invalid key, or any upstream failure
+      return buildOfflineFallbackResult(
+        input,
+        sanitizedText,
+        input.presetId ? 'simulated' : 'offline-fallback'
       );
     }
-    throw new Error(errorBody.error ?? `Triage request failed (${response.status}).`);
+
+    const data = (await response.json()) as {
+      analysis?: EmergencyAnalysisPayload;
+      mode?: 'live';
+      modelUsed?: string;
+    };
+
+    if (!data.analysis) {
+      return buildOfflineFallbackResult(
+        input,
+        sanitizedText,
+        input.presetId ? 'simulated' : 'offline-fallback'
+      );
+    }
+
+    return {
+      analysis: {
+        ...data.analysis,
+        recommendedResourceIds: enforceVerifiedResources(
+          data.analysis.recommendedResourceIds,
+          input.outputLanguage === 'hi'
+            ? 'सत्यापित राष्ट्रीय आपातकालीन सहायता।'
+            : 'Verified national emergency dispatch.'
+        ),
+      },
+      mode: 'live',
+      modelUsed: data.modelUsed ?? 'gemini-3.5-flash-lite',
+    };
+  } catch (err) {
+    // Re-throw user-initiated cancellation so Cancel button behaves cleanly
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw err;
+    }
+    // Any network or unexpected failure automatically degrades to Offline Triage Mode
+    return buildOfflineFallbackResult(
+      input,
+      sanitizedText,
+      input.presetId ? 'simulated' : 'offline-fallback'
+    );
   }
-
-  const data = (await response.json()) as {
-    analysis: EmergencyAnalysisPayload;
-    mode?: 'live';
-  };
-
-  return {
-    analysis: {
-      ...data.analysis,
-      recommendedResourceIds: enforceVerifiedResources(
-        data.analysis.recommendedResourceIds,
-        input.outputLanguage === 'hi'
-          ? 'सत्यापित राष्ट्रीय आपातकालीन सहायता।'
-          : 'Verified national emergency dispatch.'
-      ),
-    },
-    mode: 'live',
-  };
 }
 
 export function getLocalizedReportText(

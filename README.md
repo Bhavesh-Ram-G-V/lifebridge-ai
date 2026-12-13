@@ -1,6 +1,6 @@
 # LIFEBridge AI: Turning Real-World Crises into Action
 
-**LIFEBridge AI** is a mobile-first emergency situational triage web application built with React, TypeScript (strict mode), Tailwind CSS, Express, and the official `@google/genai` SDK (`gemini-2.5-flash`). It transforms messy, unstructured emergency reports—text, photos/screenshots, and audio recordings in English, Hindi, or Hinglish—into structured situational intelligence, interactive safety checklists, verified Indian emergency resource routing, and bilingual shareable incident reports.
+**LIFEBridge AI** is a mobile-first emergency situational triage web application built with React, TypeScript (strict mode), Tailwind CSS, Express, and the official `@google/genai` SDK (`gemini-3.5-flash-lite` with automatic 404 fallback to `gemini-2.5-flash-lite` / `gemini-2.5-pro`). It transforms messy, unstructured emergency reports—text, photos/screenshots, and audio recordings in English, Hindi, or Hinglish—into structured situational intelligence, interactive safety checklists, verified Indian emergency resource routing, and bilingual shareable incident reports.
 
 ---
 
@@ -10,11 +10,11 @@ During floods, highway collisions, medical shortages, or public safety incidents
 
 LIFEBridge AI bridges that gap with:
 1. **Multimodal Intake**: Text (English/Hindi/Hinglish), canvas-compressed images (max 1024px JPEG 0.82), audio file uploads, and live browser `MediaRecorder` voice notes.
-2. **Structured Situational Triage**: Strict JSON-schema output (`gemini-2.5-flash`) with explicit confidence/uncertainty notes and missing-information prompts.
+2. **Structured Situational Triage**: Strict JSON-schema output (`gemini-3.5-flash-lite`) with explicit confidence/uncertainty notes and missing-information prompts.
 3. **Interactive Action Planner**: Checkable safety steps grouped by urgency (`Immediate (0-5 min)`, `Short-Term (5-30 min)`, `Follow-Up`).
 4. **Zero-Fabrication Resource Routing**: Direct `tel:` dialing constrained exclusively to India's verified national emergency directory (`112`, `108`, `101`, `1070 / 1078`, `1098`, `181`, `1073`, `1967 / 14443`).
 5. **Bilingual Shareable Dispatch**: One-click clipboard copy and WhatsApp sharing in English or हिन्दी (Hindi), plus a clickable session triage log.
-6. **Zero-Key Evaluator Fail-Safe**: All 3 one-click Demo Scenarios work end-to-end without an API key via a deterministic, schema-identical local triage engine clearly badged as `Simulated Preview — Add Gemini API Key for Live Multimodal AI`.
+6. **Zero-Key & Graceful Offline Fail-Safe**: All 3 one-click Demo Scenarios work without an API key (`Simulated Preview — Add Gemini API Key for Live Multimodal AI`), and any unavailable/failed live Gemini call on custom reports automatically falls back to context-aware `Offline Triage Mode — Live Gemini Unavailable` instead of showing raw errors.
 
 ---
 
@@ -39,7 +39,8 @@ LIFEBridge AI bridges that gap with:
 |  GET  /api/config-status  -> reports serverKeyConfigured boolean  |
 |  POST /api/triage         -> server/geminiTriage.ts               |
 |                              - Re-validates MIME, size, text      |
-|                              - Calls @google/genai gemini-2.5-flash|
+|                              - Calls gemini-3.5-flash-lite (+404  |
+|                                fallback to 2.5-flash-lite / pro)  |
 |                              - Enforces responseSchema &          |
 |                                VERIFIED_RESOURCE_IDS whitelist    |
 +-------------------------------------------------------------------+
